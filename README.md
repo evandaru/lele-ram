@@ -21,6 +21,14 @@ Lele RAM is a lightweight, native Rust + GTK4 desktop suite that monitors and op
 - **Disk Doctor (Hard Disk Sentinel-style S.M.A.R.T. Diagnostics)**:
   - Instant unprivileged drive discovery (`lsblk`, `/sys/block`, `udevadm`) with partition/mount usage and session I/O stats.
   - One-click **Scan S.M.A.R.T. (Admin)** via `pkexec smartctl -a` to display Health %, Performance %, Temperature & Highest Temp, Power On Time, Estimated Remaining Lifetime, Total Written (TB/GB), Power Cycles, diagnostic verdicts, full S.M.A.R.T. attributes table, Short Self-Test runner, and text report export (`~/lele-disk-report.txt`).
+- **Containers (Docker / Podman Explorer)**:
+  - VS Code-style collapsible explorer for **Containers** (grouped by Compose project with Start/Stop/Restart All & Compose Down, live CPU/Mem stats, Logs, Shell/Exec, Inspect, Remove, and + Run Container), **Images** (grouped by repo/tag with Pull, Run, Inspect, Remove, Prune), **Registries** (Login, Logout, Search), **Networks**, **Volumes**, and **System Disk Usage / Prune**.
+  - Auto-detects `podman` and `docker` with zero background polling (lazy-loaded on tab visit).
+- **System Cleaner & Disk Analyzer (Mole + WinDirStat Inspired)**:
+  - **Deep Clean**: Thumbnails, Trash, GPU shader caches, Dev/AUR caches (`pip`, `uv`, `npm`, `yarn`, `pnpm`, `cargo`, `go-build`, `yay`, `paru`, `gradle`, `maven`), and **safe Browser Cache cleaning** (Chrome, Chromium, Brave, Edge, Vivaldi, Firefox — strictly cache-only; passwords, cookies, and login sessions are never touched), plus optional `pkexec` system package/journal cache cleanup.
+  - **Orphaned App Leftovers**: Detects leftover folders in `~/.config`, `~/.local/share`, and `~/.cache` from uninstalled apps (protected by a strict system/desktop whitelist and unchecked by default).
+  - **Project Build Artifacts**: Scans chosen directories for heavy `node_modules`, `target`, `.venv`, `__pycache__`, `.dart_tool`, `.next`, `.nuxt`, `.gradle` folders.
+  - **Disk Space Analyzer**: WinDirStat-style proportional color bar and ranked directory/file breakdown with drill-down and **File Manager** (`xdg-open`) integration.
 - **Settings & System Tray**:
   - Configurable auto-optimization thresholds, cooldown, ZRAM capacity & algorithm (`lz4`, `zstd`, `lzo`, `lzo-rle`), foreground/DE protection, `vm.swappiness`, Light/Dark theme, and **Stop & Exit** (clean daemon shutdown + `pkill -x lele-ram`).
   - StatusNotifierItem (SNI) + DBusMenu system tray integration, desktop notifications, and `Open on Startup` autostart toggle.
@@ -49,6 +57,7 @@ Lele RAM is a lightweight, native Rust + GTK4 desktop suite that monitors and op
 - `util-linux` (`lsblk`) & `udev` (`udevadm`) — physical drive & partition discovery
 - `procps-ng` (`pkill`) — process group termination and Stop & Exit
 - `polkit` (`pkexec`) — privilege elevation for S.M.A.R.T. scans, ZRAM setup, and `lele-ram-helper`
+- `podman` / `docker` (optional) — required for the Containers tab (`podman-compose` / `docker compose` for Compose projects)
 
 Example on Arch / Artix Linux:
 ```sh

@@ -1,0 +1,18 @@
+# Rust build artifacts
+/target/
+**/target/
+**/*.rs.bk
+*.pdb
+
+# IDE & Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS & temporary files
+.DS_Store
+Thumbs.db
+*.log
+*.tmp

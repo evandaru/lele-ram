@@ -1,4 +1,6 @@
 mod app_icons;
+mod cleaner;
+mod containers;
 mod cpu_monitor;
 mod disk_doctor;
 mod graph;
@@ -196,8 +198,11 @@ fn build_ui(app: &Application) {
         ("processes", "Processes"),
         ("engine", "Memory Engine"),
         ("disk_doctor", "Disk Doctor"),
+        ("containers", "Containers"),
+        ("cleaner", "System Cleaner"),
         ("settings", "Settings"),
     ];
+    let containers_page = containers::build_containers_page();
     let mut nav_buttons: Vec<(String, Button)> = Vec::new();
     for (i, (id, label)) in nav_items.iter().enumerate() {
         let btn = Button::with_label(label);
@@ -215,8 +220,12 @@ fn build_ui(app: &Application) {
         let stack_c = stack.clone();
         let id_c = id.clone();
         let all_btns = nav_btns_rc.clone();
+        let on_cont_activate = containers_page.on_activate.clone();
         btn.connect_clicked(move |_| {
             stack_c.set_visible_child_name(&id_c);
+            if id_c == "containers" {
+                (on_cont_activate)();
+            }
             for (bid, b) in all_btns.iter() {
                 if bid == &id_c {
                     b.add_css_class("active");
@@ -456,6 +465,13 @@ fn build_ui(app: &Application) {
     // ================= DISK DOCTOR PAGE =================
     let disk_scroll = build_disk_doctor_page();
     stack.add_named(&disk_scroll, Some("disk_doctor"));
+
+    // ================= CONTAINERS PAGE =================
+    stack.add_named(&containers_page.scroll, Some("containers"));
+
+    // ================= SYSTEM CLEANER PAGE =================
+    let cleaner_scroll = cleaner::build_cleaner_page();
+    stack.add_named(&cleaner_scroll, Some("cleaner"));
 
     // ================= SETTINGS PAGE =================
     let set_scroll = ScrolledWindow::new();
