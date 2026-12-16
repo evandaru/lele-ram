@@ -1,0 +1,12 @@
+[package]
+name = "lele-helper"
+version = "1.0.0"
+edition = "2021"
+description = "Narrowly scoped privileged helper for Lele RAM"
+
+[[bin]]
+name = "lele-ram-helper"
+path = "src/main.rs"
+
+[dependencies]
+lele-common = { path = "../lele-common" }

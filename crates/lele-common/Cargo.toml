@@ -1,0 +1,7 @@
+[package]
+name = "lele-common"
+version = "1.0.0"
+edition = "2021"
+description = "Shared types, config, and IPC protocol for Lele RAM"
+
+[dependencies]

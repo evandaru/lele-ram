@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+
+name="lele-ramd"
+description="Lele RAM Intelligent Adaptive Memory Manager Daemon"
+command="/usr/local/bin/lele-ramd"
+command_args="--daemon"
+command_background="yes"
+pidfile="/run/lele-ram/lele-ramd.pid"
+
+depend() {
+    need localmount
+    after bootmisc
+}
+
+start_pre() {
+    checkpath --directory --owner root:wheel --mode 0775 /run/lele-ram
+}

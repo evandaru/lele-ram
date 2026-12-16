@@ -1,0 +1,12 @@
+[package]
+name = "lele-daemon"
+version = "1.0.0"
+edition = "2021"
+description = "Lightweight intelligent adaptive memory manager daemon"
+
+[[bin]]
+name = "lele-ramd"
+path = "src/main.rs"
+
+[dependencies]
+lele-common = { path = "../lele-common" }

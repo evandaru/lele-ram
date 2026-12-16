@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/lele-common",
+    "crates/lele-daemon",
+    "crates/lele-helper",
+    "crates/lele-gui",
+]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

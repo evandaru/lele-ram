@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Lele RAM
+Comment=Intelligent Adaptive Memory Manager for Linux
+Exec=lele-ram
+Icon=lele-ram
+Terminal=false
+Categories=System;Monitor;Utility;
+Keywords=memory;ram;zram;optimizer;monitor;

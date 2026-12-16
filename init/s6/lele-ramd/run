@@ -1,0 +1,5 @@
+#!/bin/execlineb -P
+fdmove -c 2 1
+foreground { mkdir -p /run/lele-ram }
+foreground { chmod 0775 /run/lele-ram }
+/usr/local/bin/lele-ramd --daemon

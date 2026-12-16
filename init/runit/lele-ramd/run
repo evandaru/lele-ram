@@ -1,0 +1,4 @@
+#!/bin/sh
+mkdir -p /run/lele-ram
+chmod 0775 /run/lele-ram
+exec /usr/local/bin/lele-ramd --daemon 2>&1
