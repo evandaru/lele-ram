@@ -1,26 +1,23 @@
-use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, CheckButton, DrawingArea, Entry, Expander, Label, Orientation,
     ProgressBar, ScrolledWindow, Spinner, Window,
 };
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::time::Duration;
 
 #[derive(Clone, Debug)]
 pub struct CleanTarget {
-    pub category: &'static str,
+    pub category: String,
     pub label: String,
     pub path: PathBuf,
     pub size_bytes: u64,
     pub default_checked: bool,
-    pub note: &'static str,
+    pub note: String,
 }
 
 #[derive(Clone, Debug)]
@@ -32,7 +29,7 @@ pub struct OrphanDir {
 
 #[derive(Clone, Debug)]
 pub struct ArtifactDir {
-    pub kind: &'static str,
+    pub kind: String,
     pub path: PathBuf,
     pub size_bytes: u64,
 }
@@ -45,58 +42,7 @@ pub struct DiskEntry {
     pub size_bytes: u64,
 }
 
-pub fn format_bytes(b: u64) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = KB * 1024.0;
-    const GB: f64 = MB * 1024.0;
-    let bf = b as f64;
-    if bf >= GB {
-        format!("{:.2} GB", bf / GB)
-    } else if bf >= MB {
-        format!("{:.1} MB", bf / MB)
-    } else if bf >= KB {
-        format!("{:.0} KB", bf / KB)
-    } else {
-        format!("{} B", b)
-    }
-}
-
-fn dir_size(path: &Path) -> u64 {
-    let mut total = 0u64;
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return 0;
-    };
-    if meta.file_type().is_symlink() {
-        return 0;
-    }
-    if meta.is_file() {
-        return meta.len();
-    }
-    let mut stack = vec![path.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(rd) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in rd.flatten() {
-            let Ok(m) = entry.metadata() else {
-                continue;
-            };
-            // Skip symlinks (symlink_metadata check)
-            if fs::symlink_metadata(entry.path())
-                .map(|sm| sm.file_type().is_symlink())
-                .unwrap_or(true)
-            {
-                continue;
-            }
-            if m.is_file() {
-                total = total.saturating_add(m.len());
-            } else if m.is_dir() {
-                stack.push(entry.path());
-            }
-        }
-    }
-    total
-}
+pub use lele_common::format_bytes;
 
 fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
@@ -105,412 +51,127 @@ fn home_dir() -> PathBuf {
 }
 
 fn safe_remove_contents_or_dir(path: &Path, keep_root: bool) -> Result<u64, String> {
-    let size = dir_size(path);
     if !path.exists() {
         return Ok(0);
     }
     if path.is_file() {
+        let sz = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
         fs::remove_file(path).map_err(|e| format!("{}: {}", path.display(), e))?;
-        return Ok(size);
+        return Ok(sz);
     }
-    if keep_root {
-        let rd = fs::read_dir(path).map_err(|e| format!("{}: {}", path.display(), e))?;
-        for entry in rd.flatten() {
-            let p = entry.path();
-            if p.is_dir()
-                && !fs::symlink_metadata(&p)
-                    .map(|m| m.file_type().is_symlink())
-                    .unwrap_or(false)
-            {
-                let _ = fs::remove_dir_all(&p);
-            } else {
-                let _ = fs::remove_file(&p);
+    let mut freed = 0u64;
+    let mut stack = vec![(path.to_path_buf(), keep_root)];
+    while let Some((dir, keep)) = stack.pop() {
+        if let Ok(rd) = fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if fs::symlink_metadata(&p).map(|m| m.file_type().is_symlink()).unwrap_or(true) {
+                    let _ = fs::remove_file(&p);
+                } else if p.is_dir() {
+                    stack.push((p, false));
+                } else {
+                    freed = freed.saturating_add(e.metadata().map(|m| m.len()).unwrap_or(0));
+                    let _ = fs::remove_file(&p);
+                }
             }
         }
-    } else {
-        fs::remove_dir_all(path).map_err(|e| format!("{}: {}", path.display(), e))?;
+        if !keep {
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
-    Ok(size)
+    Ok(freed)
 }
 
 pub fn scan_clean_targets() -> Vec<CleanTarget> {
-    let home = home_dir();
-    let cache = home.join(".cache");
+    let Ok(out) = crate::run_daemon(&["--clean-scan"]) else {
+        return Vec::new();
+    };
     let mut targets = Vec::new();
-
-    let mut push_if_nonempty =
-        |category: &'static str, label: &str, path: PathBuf, default_checked: bool, note: &'static str| {
-            if path.exists() {
-                let sz = dir_size(&path);
-                if sz > 0 {
-                    targets.push(CleanTarget {
-                        category,
-                        label: label.to_string(),
-                        path,
-                        size_bytes: sz,
-                        default_checked,
-                        note,
-                    });
-                }
-            }
-        };
-
-    // 1. System & User Junk
-    push_if_nonempty(
-        "System & User",
-        "Thumbnails Cache",
-        cache.join("thumbnails"),
-        true,
-        "Safe to delete; regenerated automatically",
-    );
-    push_if_nonempty(
-        "System & User",
-        "Trash Files",
-        home.join(".local/share/Trash/files"),
-        true,
-        "Permanently empties Trash",
-    );
-    push_if_nonempty(
-        "System & User",
-        "Mesa / GPU Shader Cache",
-        cache.join("mesa_shader_cache"),
-        true,
-        "Safe; rebuilt by apps on next launch",
-    );
-    push_if_nonempty(
-        "System & User",
-        "Mesa Shader Cache (db)",
-        cache.join("mesa_shader_cache_db"),
-        true,
-        "Safe; rebuilt by apps on next launch",
-    );
-    push_if_nonempty(
-        "System & User",
-        "NVIDIA GL Cache",
-        cache.join("nvidia/GLCache"),
-        true,
-        "Safe shader cache",
-    );
-    push_if_nonempty(
-        "System & User",
-        "Recently Used Files List",
-        home.join(".local/share/recently-used.xbel"),
-        false,
-        "Clears recent file history in GTK apps",
-    );
-
-    // 2. Browser Caches (STRICTLY cache-only — NEVER touch Cookies, Login Data, Sessions, key4.db, etc.)
-    let chromium_cache_roots = [
-        ("Google Chrome", cache.join("google-chrome")),
-        ("Chromium", cache.join("chromium")),
-        ("Brave", cache.join("BraveSoftware")),
-        ("Microsoft Edge", cache.join("microsoft-edge")),
-        ("Vivaldi", cache.join("vivaldi")),
-    ];
-    for (bname, p) in chromium_cache_roots {
-        push_if_nonempty(
-            "Browser Cache (Safe)",
-            &format!("{} Cache (~/.cache)", bname),
-            p,
-            true,
-            "Cache only — passwords, cookies & logins untouched",
-        );
-    }
-
-    // Chromium profile Code Cache / GPUCache / Cache inside ~/.config
-    let chromium_cfg_roots = [
-        ("Google Chrome", home.join(".config/google-chrome")),
-        ("Chromium", home.join(".config/chromium")),
-        ("Brave", home.join(".config/BraveSoftware/Brave-Browser")),
-        ("Microsoft Edge", home.join(".config/microsoft-edge")),
-    ];
-    let safe_subcaches = ["Cache", "Code Cache", "GPUCache", "ShaderCache", "GrShaderCache"];
-    for (bname, root) in chromium_cfg_roots {
-        if let Ok(rd) = fs::read_dir(&root) {
-            for entry in rd.flatten() {
-                let prof = entry.path();
-                if !prof.is_dir() {
-                    continue;
-                }
-                let pname = entry.file_name().to_string_lossy().to_string();
-                if pname == "Default" || pname.starts_with("Profile ") {
-                    for sub in safe_subcaches {
-                        let sp = prof.join(sub);
-                        push_if_nonempty(
-                            "Browser Cache (Safe)",
-                            &format!("{} ({}) {}", bname, pname, sub),
-                            sp,
-                            true,
-                            "Cache only — passwords, cookies & logins untouched",
-                        );
-                    }
-                }
+    for line in out.lines() {
+        let mut it = line.splitn(6, '\t');
+        if let (Some(cat), Some(lbl), Some(p), Some(sz), Some(def), Some(note)) =
+            (it.next(), it.next(), it.next(), it.next(), it.next(), it.next())
+        {
+            if let Ok(bytes) = sz.parse::<u64>() {
+                targets.push(CleanTarget {
+                    category: cat.to_string(),
+                    label: lbl.to_string(),
+                    path: PathBuf::from(p),
+                    size_bytes: bytes,
+                    default_checked: def == "1",
+                    note: note.to_string(),
+                });
             }
         }
     }
-
-    push_if_nonempty(
-        "Browser Cache (Safe)",
-        "Firefox Cache (~/.cache)",
-        cache.join("mozilla/firefox"),
-        true,
-        "Cache only — passwords, cookies & bookmarks untouched",
-    );
-
-    // 3. Package & Dev Caches
-    let dev_caches = [
-        ("yay AUR Cache", cache.join("yay"), false, "AUR build cache"),
-        ("paru AUR Cache", cache.join("paru"), false, "AUR build cache"),
-        ("pip Cache", cache.join("pip"), true, "Python wheel/http cache"),
-        ("uv Cache", cache.join("uv"), true, "Python uv package cache"),
-        ("npm Cache", home.join(".npm/_cacache"), true, "Node npm download cache"),
-        ("yarn Cache", cache.join("yarn"), true, "Yarn package cache"),
-        ("pnpm Store", home.join(".local/share/pnpm/store"), false, "pnpm content-addressable store"),
-        ("Cargo Registry Cache", home.join(".cargo/registry/cache"), false, "Rust crate .crate archives"),
-        ("Go Build Cache", cache.join("go-build"), true, "Go compiler build cache"),
-        ("Gradle Caches", home.join(".gradle/caches"), false, "Gradle dependency/build cache"),
-        ("Maven Repository", home.join(".m2/repository"), false, "Maven downloaded JARs"),
-        ("Flutter/Pub Cache", home.join(".pub-cache"), false, "Dart/Flutter package cache"),
-    ];
-    for (lbl, p, def, note) in dev_caches {
-        push_if_nonempty("Package & Dev Cache", lbl, p, def, note);
-    }
-
-    targets.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
     targets
 }
 
-fn installed_app_names() -> HashSet<String> {
-    let mut set = HashSet::new();
-
-    // 1. Binaries in PATH
-    if let Ok(path_var) = std::env::var("PATH") {
-        for dir in path_var.split(':') {
-            if let Ok(rd) = fs::read_dir(dir) {
-                for e in rd.flatten() {
-                    set.insert(e.file_name().to_string_lossy().to_lowercase());
-                }
-            }
-        }
-    }
-
-    // 2. Desktop files
-    let desktop_dirs = [
-        PathBuf::from("/usr/share/applications"),
-        PathBuf::from("/usr/local/share/applications"),
-        home_dir().join(".local/share/applications"),
-    ];
-    for d in desktop_dirs {
-        if let Ok(rd) = fs::read_dir(d) {
-            for e in rd.flatten() {
-                let name = e.file_name().to_string_lossy().to_lowercase();
-                if let Some(stem) = name.strip_suffix(".desktop") {
-                    set.insert(stem.to_string());
-                    if let Some(last) = stem.split('.').next_back() {
-                        set.insert(last.to_string());
-                    }
-                }
-            }
-        }
-    }
-
-    // 3. Installed packages (Arch/Artix pacman, Debian dpkg, Flatpak)
-    for (cmd, args) in [
-        ("pacman", &["-Qq"][..]),
-        ("dpkg-query", &["-W", "-f=${Package}\n"][..]),
-        ("flatpak", &["list", "--app", "--columns=application"][..]),
-    ] {
-        if let Ok(out) = Command::new(cmd).args(args).output() {
-            if out.status.success() {
-                for line in String::from_utf8_lossy(&out.stdout).lines() {
-                    let l = line.trim().to_lowercase();
-                    if !l.is_empty() {
-                        set.insert(l.clone());
-                        if let Some(last) = l.split('.').next_back() {
-                            set.insert(last.to_string());
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    set
-}
-
 pub fn scan_orphaned_leftovers() -> Vec<OrphanDir> {
-    let installed = installed_app_names();
-    let home = home_dir();
-
-    // Essential system/desktop/user directories that must NEVER be flagged as orphaned
-    let whitelist: HashSet<&str> = [
-        "gtk-2.0", "gtk-3.0", "gtk-4.0", "dconf", "glib-2.0", "pulse", "pipewire",
-        "wireplumber", "fontconfig", "ibus", "fcitx", "fcitx5", "systemd", "autostart",
-        "applications", "icons", "themes", "mime", "trash", "containers", "lele-ram",
-        "ssh", "gnupg", "pki", "keyrings", "dbus-1", "wayland", "xorg", "xfce4", "kde",
-        "plasma", "hypr", "sway", "waybar", "rofi", "fish", "zsh", "bash", "git",
-        "cargo", "rustup", "npm", "go", "flutter", "android", "java", "menus", "mimeapps.list",
-        "user-dirs.dirs", "user-dirs.locale", "gvfs-metadata", "recently-used.xbel",
-        "mesa_shader_cache", "mesa_shader_cache_db", "thumbnails", "flatpak", "snapd",
-        "polkit-1", "xdg-desktop-portal", "session", "sessions", "environment.d",
-        "procps", "htop", "nvim", "vim", "nano", "pip", "uv", "yarn", "pnpm",
-    ]
-    .into_iter()
-    .collect();
-
-    let roots = [
-        home.join(".config"),
-        home.join(".local/share"),
-        home.join(".cache"),
-    ];
+    let Ok(out) = crate::run_daemon(&["--orphans"]) else {
+        return Vec::new();
+    };
     let mut orphans = Vec::new();
-
-    for root in roots {
-        let Ok(rd) = fs::read_dir(&root) else {
-            continue;
-        };
-        for entry in rd.flatten() {
-            let p = entry.path();
-            if !p.is_dir() {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().to_string();
-            let lower = name.to_lowercase();
-            if lower.starts_with('.') || whitelist.contains(lower.as_str()) {
-                continue;
-            }
-            let norm = lower.replace(['-', '_'], "");
-            let is_installed = installed.contains(&lower)
-                || installed.iter().any(|pkg| {
-                    let pnorm = pkg.replace(['-', '_'], "");
-                    pnorm == norm || (norm.len() >= 4 && (pnorm.contains(&norm) || norm.contains(&pnorm)))
+    for line in out.lines() {
+        let mut it = line.splitn(3, '\t');
+        if let (Some(n), Some(p), Some(sz)) = (it.next(), it.next(), it.next()) {
+            if let Ok(bytes) = sz.parse::<u64>() {
+                orphans.push(OrphanDir {
+                    name: n.to_string(),
+                    path: PathBuf::from(p),
+                    size_bytes: bytes,
                 });
-
-            if !is_installed {
-                let sz = dir_size(&p);
-                if sz > 0 {
-                    orphans.push(OrphanDir {
-                        name,
-                        path: p,
-                        size_bytes: sz,
-                    });
-                }
             }
         }
     }
-
-    orphans.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
     orphans
 }
 
-pub fn scan_project_artifacts(root: &Path, max_depth: usize) -> Vec<ArtifactDir> {
-    let artifact_names: &[&str] = &[
-        "node_modules",
-        "target",
-        ".venv",
-        "__pycache__",
-        ".dart_tool",
-        ".next",
-        ".nuxt",
-        ".gradle",
-    ];
+pub fn scan_project_artifacts(root: &Path, _max_depth: usize) -> Vec<ArtifactDir> {
+    let Ok(out) = crate::run_daemon(&["--artifacts", &root.to_string_lossy()]) else {
+        return Vec::new();
+    };
     let mut results = Vec::new();
-    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
-
-    while let Some((dir, depth)) = stack.pop() {
-        if depth > max_depth {
-            continue;
-        }
-        let Ok(rd) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in rd.flatten() {
-            let p = entry.path();
-            if !p.is_dir()
-                || fs::symlink_metadata(&p)
-                    .map(|m| m.file_type().is_symlink())
-                    .unwrap_or(true)
-            {
-                continue;
+    for line in out.lines() {
+        let mut it = line.splitn(3, '\t');
+        if let (Some(k), Some(p), Some(sz)) = (it.next(), it.next(), it.next()) {
+            if let Ok(bytes) = sz.parse::<u64>() {
+                results.push(ArtifactDir {
+                    kind: k.to_string(),
+                    path: PathBuf::from(p),
+                    size_bytes: bytes,
+                });
             }
-            let name = entry.file_name().to_string_lossy().to_string();
-            if let Some(&kind) = artifact_names.iter().find(|&&k| k == name) {
-                let sz = dir_size(&p);
-                if sz > 1024 * 100 {
-                    results.push(ArtifactDir {
-                        kind,
-                        path: p,
-                        size_bytes: sz,
-                    });
-                }
-                continue; // Do not recurse inside node_modules/target
-            }
-            // Skip hidden system dirs except when explicitly inside a project
-            if name.starts_with('.') || name == "Trash" {
-                continue;
-            }
-            stack.push((p, depth + 1));
         }
     }
-
-    results.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
     results
 }
 
 pub fn analyze_directory(dir: &Path) -> Vec<DiskEntry> {
-    let mut entries = Vec::new();
-    let Ok(rd) = fs::read_dir(dir) else {
-        return entries;
+    let Ok(out) = crate::run_daemon(&["--analyze", &dir.to_string_lossy()]) else {
+        return Vec::new();
     };
-    for entry in rd.flatten() {
-        let p = entry.path();
-        if fs::symlink_metadata(&p)
-            .map(|m| m.file_type().is_symlink())
-            .unwrap_or(true)
-        {
-            continue;
+    let mut entries = Vec::new();
+    for line in out.lines() {
+        let mut it = line.splitn(4, '\t');
+        if let (Some(n), Some(p), Some(d), Some(sz)) = (it.next(), it.next(), it.next(), it.next()) {
+            if let Ok(bytes) = sz.parse::<u64>() {
+                entries.push(DiskEntry {
+                    name: n.to_string(),
+                    path: PathBuf::from(p),
+                    is_dir: d == "1",
+                    size_bytes: bytes,
+                });
+            }
         }
-        let is_dir = p.is_dir();
-        let sz = if is_dir {
-            dir_size(&p)
-        } else {
-            entry.metadata().map(|m| m.len()).unwrap_or(0)
-        };
-        entries.push(DiskEntry {
-            name: entry.file_name().to_string_lossy().to_string(),
-            path: p,
-            is_dir,
-            size_bytes: sz,
-        });
     }
-    entries.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
     entries
 }
 
 fn clean_system_admin() -> Result<String, String> {
-    let mut cmds = Vec::new();
-    if Path::new("/var/cache/pacman/pkg").exists() {
-        cmds.push("pacman -Sc --noconfirm || true");
-    }
-    if Path::new("/var/cache/apt/archives").exists() {
-        cmds.push("apt-get clean || true");
-    }
-    if Command::new("which")
-        .arg("journalctl")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-    {
-        cmds.push("journalctl --vacuum-time=7d || true");
-    }
-    if cmds.is_empty() {
-        return Ok("No system package caches found.".to_string());
-    }
-    let script = cmds.join("; ");
     let out = Command::new("pkexec")
-        .args(["sh", "-c", &script])
+        .args(["sh", "-c", "pacman -Sc --noconfirm 2>/dev/null || apt-get clean 2>/dev/null || true; journalctl --vacuum-time=7d 2>/dev/null || true"])
+        .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("Failed to run pkexec: {}", e))?;
     if out.status.success() {
@@ -544,10 +205,10 @@ impl LoadingUi {
     }
 }
 
-fn spawn_bg<T: Send + 'static>(
+fn spawn_bg_boxed<T: Send + 'static>(
     loader: LoadingUi,
-    work: impl FnOnce() -> T + Send + 'static,
-    on_done: impl FnOnce(T) + 'static,
+    work: Box<dyn FnOnce() -> T + Send>,
+    on_done: Box<dyn FnOnce(T)>,
 ) {
     loader.start();
     let (tx, rx) = mpsc::channel();
@@ -556,18 +217,30 @@ fn spawn_bg<T: Send + 'static>(
         let _ = tx.send(res);
     });
     let mut cb = Some(on_done);
-    glib::timeout_add_local(Duration::from_millis(80), move || {
-        if let Ok(res) = rx.try_recv() {
-            loader.stop();
-            if let Some(f) = cb.take() {
-                f(res);
+    crate::poll_ui(
+        80,
+        Box::new(move || {
+            if let Ok(res) = rx.try_recv() {
+                loader.stop();
+                if let Some(f) = cb.take() {
+                    f(res);
+                }
+                false
+            } else {
+                loader.pulse();
+                true
             }
-            glib::ControlFlow::Break
-        } else {
-            loader.pulse();
-            glib::ControlFlow::Continue
-        }
-    });
+        }),
+    );
+}
+
+#[inline(always)]
+fn spawn_bg<T: Send + 'static>(
+    loader: LoadingUi,
+    work: impl FnOnce() -> T + Send + 'static,
+    on_done: impl FnOnce(T) + 'static,
+) {
+    spawn_bg_boxed(loader, Box::new(work), Box::new(on_done));
 }
 
 fn confirm_delete(title: &str, body: &str, on_confirm: impl Fn() + 'static) {

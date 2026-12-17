@@ -187,6 +187,43 @@ progressbar progress {
     border-radius: 6px;
     min-height: 10px;
 }
+textview, textview text {
+    background-color: #16181d;
+    color: #e6e8ec;
+    caret-color: #e6e8ec;
+}
+notebook, notebook stack {
+    background-color: #1f2126;
+    color: #e6e8ec;
+}
+notebook > header {
+    background-color: #1a1c20;
+    border-bottom: 1px solid #2d3038;
+}
+notebook tab {
+    color: #9ca3af;
+    padding: 6px 12px;
+}
+notebook tab:checked {
+    color: #ffffff;
+    border-bottom: 2px solid #0a84ff;
+}
+paned > separator {
+    background-color: #2d3038;
+    min-width: 4px;
+    min-height: 4px;
+}
+.grid-hdr {
+    background-color: #252830;
+    border-bottom: 1px solid #3a3e48;
+    padding: 4px 8px;
+    font-weight: 700;
+}
+.status-bar {
+    background-color: #1a1c20;
+    border-top: 1px solid #2d3038;
+    padding: 6px 12px;
+}
 "#;
 
 pub const LIGHT_CSS: &str = r#"
@@ -388,5 +425,43 @@ progressbar progress {
     background-color: #007aff;
     border-radius: 6px;
     min-height: 10px;
+}
+textview, textview text {
+    background-color: #ffffff;
+    color: #111827;
+    caret-color: #111827;
+}
+notebook, notebook stack {
+    background-color: #ffffff;
+    color: #1c1e21;
+}
+notebook > header {
+    background-color: #f3f4f6;
+    border-bottom: 1px solid #d1d5db;
+}
+notebook tab {
+    color: #4b5563;
+    padding: 6px 12px;
+}
+notebook tab:checked {
+    color: #111827;
+    font-weight: 600;
+    border-bottom: 2px solid #007aff;
+}
+paned > separator {
+    background-color: #d1d5db;
+    min-width: 4px;
+    min-height: 4px;
+}
+.grid-hdr {
+    background-color: #eef0f4;
+    border-bottom: 1px solid #d1d5db;
+    padding: 4px 8px;
+    font-weight: 700;
+}
+.status-bar {
+    background-color: #f3f4f6;
+    border-top: 1px solid #d1d5db;
+    padding: 6px 12px;
 }
 "#;

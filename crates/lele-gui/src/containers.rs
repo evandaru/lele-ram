@@ -1,4 +1,3 @@
-use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, CheckButton, DropDown, Entry, Expander, Label, Orientation,
@@ -10,7 +9,6 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RuntimeKind {
@@ -113,178 +111,73 @@ fn run_cli(bin: &str, args: &[&str]) -> Result<String, String> {
     }
 }
 
-fn extract_label(labels: &str, key: &str) -> String {
-    // Handles both `k=v,k2=v2` (Docker) and `map[k:v k2:v2]` (Podman)
-    let cleaned = labels
-        .strip_prefix("map[")
-        .and_then(|s| s.strip_suffix(']'))
-        .unwrap_or(labels);
-    let eq_prefix = format!("{}=", key);
-    let colon_prefix = format!("{}:", key);
-    for token in cleaned.split([',', ' ']) {
-        let t = token.trim();
-        if let Some(val) = t.strip_prefix(&eq_prefix) {
-            return val.to_string();
-        }
-        if let Some(val) = t.strip_prefix(&colon_prefix) {
-            return val.to_string();
-        }
-    }
-    String::new()
-}
-
 pub fn fetch_snapshot(rt: RuntimeKind) -> ContainerSnapshot {
-    let bin = rt.bin();
     let mut snap = ContainerSnapshot::default();
-
-    // 1. Containers
-    match run_cli(
-        bin,
-        &[
-            "ps",
-            "-a",
-            "--no-trunc=false",
-            "--format",
-            "{{.ID}}\t{{.Image}}\t{{.Names}}\t{{.State}}\t{{.Status}}\t{{.Ports}}\t{{.Labels}}",
-        ],
-    ) {
-        Ok(out) => {
-            let mut has_running = false;
-            for line in out.lines().filter(|l| !l.trim().is_empty()) {
-                let cols: Vec<&str> = line.splitn(7, '\t').collect();
-                if cols.len() < 5 {
-                    continue;
-                }
-                let state = cols[3].trim().to_string();
-                if state.eq_ignore_ascii_case("running") {
-                    has_running = true;
-                }
-                let labels = cols.get(6).copied().unwrap_or("");
+    let Ok(out) = crate::run_daemon(&["--containers", rt.bin()]) else {
+        snap.error = Some("Failed to run lele-ramd --containers".into());
+        return snap;
+    };
+    let mut df_lines = Vec::new();
+    for line in out.lines() {
+        let mut it = line.split('\t');
+        match it.next().unwrap_or("") {
+            "@@ERR" => {
+                snap.error = Some(it.next().unwrap_or("Error").to_string());
+                return snap;
+            }
+            "@@C" => {
+                let g = |i: &mut std::str::Split<'_, char>| i.next().unwrap_or("").to_string();
                 snap.containers.push(ContainerInfo {
-                    id: cols[0].trim().to_string(),
-                    image: cols[1].trim().to_string(),
-                    name: cols[2].trim().to_string(),
-                    state,
-                    status: cols[4].trim().to_string(),
-                    ports: cols.get(5).copied().unwrap_or("").trim().to_string(),
-                    compose_project: extract_label(labels, "com.docker.compose.project"),
-                    compose_dir: extract_label(labels, "com.docker.compose.project.working_dir"),
-                    cpu_perc: String::new(),
-                    mem_usage: String::new(),
+                    id: g(&mut it),
+                    image: g(&mut it),
+                    name: g(&mut it),
+                    state: g(&mut it),
+                    status: g(&mut it),
+                    ports: g(&mut it),
+                    compose_project: g(&mut it),
+                    compose_dir: g(&mut it),
+                    cpu_perc: g(&mut it),
+                    mem_usage: g(&mut it),
                 });
             }
-
-            // Only query stats if there is at least one running container
-            if has_running {
-                if let Ok(stats_out) = run_cli(
-                    bin,
-                    &[
-                        "stats",
-                        "--no-stream",
-                        "--format",
-                        "{{.ID}}\t{{.CPUPerc}}\t{{.MemUsage}}",
-                    ],
-                ) {
-                    for line in stats_out.lines().filter(|l| !l.trim().is_empty()) {
-                        let cols: Vec<&str> = line.splitn(3, '\t').collect();
-                        if cols.len() == 3 {
-                            let sid = cols[0].trim();
-                            for c in &mut snap.containers {
-                                if c.id.starts_with(sid) || sid.starts_with(&c.id) {
-                                    c.cpu_perc = cols[1].trim().to_string();
-                                    c.mem_usage = cols[2].trim().to_string();
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Err(e) => {
-            snap.error = Some(e);
-            return snap;
-        }
-    }
-
-    // 2. Images
-    if let Ok(out) = run_cli(
-        bin,
-        &[
-            "images",
-            "--format",
-            "{{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.Size}}\t{{.CreatedSince}}",
-        ],
-    ) {
-        for line in out.lines().filter(|l| !l.trim().is_empty()) {
-            let cols: Vec<&str> = line.splitn(5, '\t').collect();
-            if cols.len() >= 4 {
+            "@@I" => {
+                let g = |i: &mut std::str::Split<'_, char>| i.next().unwrap_or("").to_string();
                 snap.images.push(ImageInfo {
-                    repo: cols[0].trim().to_string(),
-                    tag: cols[1].trim().to_string(),
-                    id: cols[2].trim().to_string(),
-                    size: cols[3].trim().to_string(),
-                    created: cols.get(4).copied().unwrap_or("").trim().to_string(),
+                    repo: g(&mut it),
+                    tag: g(&mut it),
+                    id: g(&mut it),
+                    size: g(&mut it),
+                    created: g(&mut it),
                 });
             }
-        }
-    }
-
-    // 3. Networks
-    if let Ok(out) = run_cli(
-        bin,
-        &[
-            "network",
-            "ls",
-            "--format",
-            "{{.ID}}\t{{.Name}}\t{{.Driver}}\t{{.Scope}}",
-        ],
-    ) {
-        for line in out.lines().filter(|l| !l.trim().is_empty()) {
-            let cols: Vec<&str> = line.splitn(4, '\t').collect();
-            if cols.len() >= 3 {
+            "@@N" => {
+                let g = |i: &mut std::str::Split<'_, char>| i.next().unwrap_or("").to_string();
                 snap.networks.push(NetworkInfo {
-                    id: cols[0].trim().to_string(),
-                    name: cols[1].trim().to_string(),
-                    driver: cols[2].trim().to_string(),
-                    scope: cols.get(3).copied().unwrap_or("").trim().to_string(),
+                    id: g(&mut it),
+                    name: g(&mut it),
+                    driver: g(&mut it),
+                    scope: g(&mut it),
                 });
             }
-        }
-    }
-
-    // 4. Volumes
-    if let Ok(out) = run_cli(
-        bin,
-        &[
-            "volume",
-            "ls",
-            "--format",
-            "{{.Name}}\t{{.Driver}}\t{{.Mountpoint}}",
-        ],
-    ) {
-        for line in out.lines().filter(|l| !l.trim().is_empty()) {
-            let cols: Vec<&str> = line.splitn(3, '\t').collect();
-            if !cols.is_empty() {
+            "@@V" => {
+                let g = |i: &mut std::str::Split<'_, char>| i.next().unwrap_or("").to_string();
                 snap.volumes.push(VolumeInfo {
-                    name: cols[0].trim().to_string(),
-                    driver: cols.get(1).copied().unwrap_or("local").trim().to_string(),
-                    mountpoint: cols.get(2).copied().unwrap_or("").trim().to_string(),
+                    name: g(&mut it),
+                    driver: g(&mut it),
+                    mountpoint: g(&mut it),
                 });
             }
+            "@@DF" => df_lines.push(it.next().unwrap_or("").to_string()),
+            _ => {}
         }
     }
-
-    // 5. System df (compact summary)
-    if let Ok(out) = run_cli(bin, &["system", "df"]) {
-        snap.system_df = out.trim().to_string();
-    }
-
+    snap.system_df = df_lines.join("\n");
     snap
 }
 
-fn spawn_bg<T: Send + 'static>(
-    work: impl FnOnce() -> T + Send + 'static,
-    on_done: impl FnOnce(T) + 'static,
+fn spawn_bg_boxed<T: Send + 'static>(
+    work: Box<dyn FnOnce() -> T + Send>,
+    on_done: Box<dyn FnOnce(T)>,
 ) {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -292,16 +185,27 @@ fn spawn_bg<T: Send + 'static>(
         let _ = tx.send(res);
     });
     let mut cb = Some(on_done);
-    glib::timeout_add_local(Duration::from_millis(80), move || {
-        if let Ok(res) = rx.try_recv() {
-            if let Some(f) = cb.take() {
-                f(res);
+    crate::poll_ui(
+        80,
+        Box::new(move || {
+            if let Ok(res) = rx.try_recv() {
+                if let Some(f) = cb.take() {
+                    f(res);
+                }
+                false
+            } else {
+                true
             }
-            glib::ControlFlow::Break
-        } else {
-            glib::ControlFlow::Continue
-        }
-    });
+        }),
+    );
+}
+
+#[inline(always)]
+fn spawn_bg<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    on_done: impl FnOnce(T) + 'static,
+) {
+    spawn_bg_boxed(Box::new(work), Box::new(on_done));
 }
 
 fn open_shell_in_terminal(bin: &str, container_id: &str) -> Result<(), String> {

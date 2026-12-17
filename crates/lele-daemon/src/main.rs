@@ -4,6 +4,7 @@ mod monitor;
 mod processes;
 mod reclaim;
 mod sys;
+mod sysinfo_engine;
 
 use crate::engine::MemoryEngine;
 use crate::ipc_server::IpcServer;
@@ -21,6 +22,46 @@ fn main() {
                lele-ramd --clean      Run a single memory optimization pass\n\
                lele-ramd --check      Check kernel capabilities and exit"
         );
+        return;
+    }
+
+    if let Some(pos) = args.iter().position(|a| a == "--sysinfo") {
+        let sec = args.get(pos + 1).map(|s| s.as_str()).unwrap_or("overview");
+        print!("{}", sysinfo_engine::collect_section(sec));
+        return;
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--sysinfo-export") {
+        let fmt = args.get(pos + 1).map(|s| s.as_str()).unwrap_or("Markdown");
+        print!("{}", sysinfo_engine::export_full_report(fmt));
+        return;
+    }
+
+    if let Some(pos) = args.iter().position(|a| a == "--orm-scan") {
+        let dir = args.get(pos + 1).map(|s| s.as_str()).unwrap_or(".");
+        print!("{}", sysinfo_engine::scan_orm_project_txt(std::path::Path::new(dir)));
+        return;
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--containers") {
+        let bin = args.get(pos + 1).map(|s| s.as_str()).unwrap_or("podman");
+        print!("{}", sysinfo_engine::containers_tsv(bin));
+        return;
+    }
+    if args.iter().any(|a| a == "--clean-scan") {
+        print!("{}", sysinfo_engine::scan_clean_targets_tsv());
+        return;
+    }
+    if args.iter().any(|a| a == "--orphans") {
+        print!("{}", sysinfo_engine::scan_orphans_tsv());
+        return;
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--artifacts") {
+        let dir = args.get(pos + 1).map(|s| s.as_str()).unwrap_or(".");
+        print!("{}", sysinfo_engine::scan_artifacts_tsv(std::path::Path::new(dir), 5));
+        return;
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--analyze") {
+        let dir = args.get(pos + 1).map(|s| s.as_str()).unwrap_or(".");
+        print!("{}", sysinfo_engine::analyze_dir_tsv(std::path::Path::new(dir)));
         return;
     }
 

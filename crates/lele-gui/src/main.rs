@@ -2,9 +2,11 @@ mod app_icons;
 mod cleaner;
 mod containers;
 mod cpu_monitor;
+mod db_studio;
 mod disk_doctor;
 mod graph;
 mod ipc_client;
+mod sys_info;
 mod theme;
 mod tray;
 
@@ -53,7 +55,56 @@ fn format_rel_time(ts: u64) -> String {
     }
 }
 
+pub fn run_daemon(args: &[&str]) -> Result<String, String> {
+    let bin = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("lele-ramd")))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| std::path::PathBuf::from("lele-ramd"));
+    std::process::Command::new(bin)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .map_err(|e| e.to_string())
+}
+
+pub fn poll_ui(ms: u64, mut f: Box<dyn FnMut() -> bool>) {
+    glib::timeout_add_local(std::time::Duration::from_millis(ms), move || {
+        if f() {
+            glib::ControlFlow::Continue
+        } else {
+            glib::ControlFlow::Break
+        }
+    });
+}
+
+pub fn log_line(msg: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/tmp/lele-ram.log")
+    {
+        let _ = writeln!(f, "[{}] {}", now_secs(), msg);
+    }
+}
+
 fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        let pay = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(|s| s.as_str()))
+            .unwrap_or("panic");
+        if let Some(l) = info.location() {
+            log_line(&format!("PANIC {}:{}: {}", l.file(), l.line(), pay));
+        } else {
+            log_line(&format!("PANIC: {}", pay));
+        }
+    }));
+    log_line("lele-ram GUI started");
     let app = Application::builder().application_id(APP_ID).build();
     app.connect_activate(build_ui);
     app.run();
@@ -194,18 +245,25 @@ fn build_ui(app: &Application) {
     stack.set_vexpand(true);
 
     let nav_items = [
-        ("dashboard", "Dashboard"),
-        ("processes", "Processes"),
-        ("engine", "Memory Engine"),
-        ("disk_doctor", "Disk Doctor"),
-        ("containers", "Containers"),
-        ("cleaner", "System Cleaner"),
-        ("settings", "Settings"),
+        ("dashboard", "Dashboard", "computer-symbolic"),
+        ("processes", "Processes", "view-list-symbolic"),
+        ("engine", "Memory Engine", "system-run-symbolic"),
+        ("disk_doctor", "Disk Doctor", "drive-harddisk-symbolic"),
+        ("containers", "Containers", "applications-system-symbolic"),
+        ("cleaner", "System Cleaner", "edit-clear-all-symbolic"),
+        ("db_studio", "DB Studio", "network-server-symbolic"),
+        ("sys_info", "System Info", "dialog-information-symbolic"),
+        ("settings", "Settings", "preferences-system-symbolic"),
     ];
     let containers_page = containers::build_containers_page();
+    let sysinfo_page = sys_info::build_sysinfo_page();
     let mut nav_buttons: Vec<(String, Button)> = Vec::new();
-    for (i, (id, label)) in nav_items.iter().enumerate() {
-        let btn = Button::with_label(label);
+    for (i, (id, label, icon)) in nav_items.iter().enumerate() {
+        let btn = Button::new();
+        let hb = GtkBox::new(Orientation::Horizontal, 8);
+        hb.append(&gtk4::Image::from_icon_name(icon));
+        hb.append(&Label::new(Some(label)));
+        btn.set_child(Some(&hb));
         btn.add_css_class("nav-btn");
         btn.set_halign(Align::Fill);
         if i == 0 {
@@ -221,10 +279,13 @@ fn build_ui(app: &Application) {
         let id_c = id.clone();
         let all_btns = nav_btns_rc.clone();
         let on_cont_activate = containers_page.on_activate.clone();
+        let on_sys_activate = sysinfo_page.on_activate.clone();
         btn.connect_clicked(move |_| {
             stack_c.set_visible_child_name(&id_c);
             if id_c == "containers" {
                 (on_cont_activate)();
+            } else if id_c == "sys_info" {
+                (on_sys_activate)();
             }
             for (bid, b) in all_btns.iter() {
                 if bid == &id_c {
@@ -472,6 +533,13 @@ fn build_ui(app: &Application) {
     // ================= SYSTEM CLEANER PAGE =================
     let cleaner_scroll = cleaner::build_cleaner_page();
     stack.add_named(&cleaner_scroll, Some("cleaner"));
+
+    // ================= DB STUDIO PAGE =================
+    let db_page = db_studio::build_db_studio_page();
+    stack.add_named(&db_page, Some("db_studio"));
+
+    // ================= SYSTEM INFO PAGE =================
+    stack.add_named(&sysinfo_page.root, Some("sys_info"));
 
     // ================= SETTINGS PAGE =================
     let set_scroll = ScrolledWindow::new();
