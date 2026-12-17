@@ -926,39 +926,3 @@ pub fn containers_tsv(bin: &str) -> String {
     }
     out
 }
-
-pub fn scan_orm_project_txt(dir: &Path) -> String {
-    let checks: &[(&str, &str)] = &[
-        ("prisma/schema.prisma", "Prisma (JS/TS/Python)"),
-        ("drizzle.config.ts", "Drizzle ORM (TS)"),
-        ("drizzle.config.js", "Drizzle ORM (JS)"),
-        ("ormconfig.json", "TypeORM"),
-        ("package.json", "Node.js"),
-        ("composer.json", "PHP (Laravel Eloquent / Doctrine)"),
-        ("manage.py", "Django ORM (Python)"),
-        ("pyproject.toml", "Python (SQLAlchemy / Tortoise)"),
-        ("Cargo.toml", "Rust (SQLx / Diesel / SeaORM)"),
-        ("diesel.toml", "Rust Diesel"),
-        ("go.mod", "Go (GORM / Ent / sqlc)"),
-        ("sqlc.yaml", "Go sqlc"),
-        ("pom.xml", "Java (Hibernate / JPA / jOOQ)"),
-    ];
-    let mut r = String::from("ORM Scan:\n\n");
-    let mut found = false;
-    for (rel, lbl) in checks {
-        let p = dir.join(rel);
-        if p.exists() {
-            found = true;
-            r.push_str(&format!("  [OK] {} -> {}\n", lbl, rel));
-            if *rel == "prisma/schema.prisma" {
-                if let Ok(txt) = fs::read_to_string(&p) {
-                    for l in txt.lines().filter(|l| l.trim_start().starts_with("model ")) {
-                        r.push_str(&format!("    • {}\n", l.trim()));
-                    }
-                }
-            }
-        }
-    }
-    if !found { r.push_str("  No standard ORM config files found.\n"); }
-    r
-}

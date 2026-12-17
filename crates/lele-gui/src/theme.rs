@@ -213,17 +213,6 @@ paned > separator {
     min-width: 4px;
     min-height: 4px;
 }
-.grid-hdr {
-    background-color: #252830;
-    border-bottom: 1px solid #3a3e48;
-    padding: 4px 8px;
-    font-weight: 700;
-}
-.status-bar {
-    background-color: #1a1c20;
-    border-top: 1px solid #2d3038;
-    padding: 6px 12px;
-}
 "#;
 
 pub const LIGHT_CSS: &str = r#"
@@ -452,16 +441,5 @@ paned > separator {
     background-color: #d1d5db;
     min-width: 4px;
     min-height: 4px;
-}
-.grid-hdr {
-    background-color: #eef0f4;
-    border-bottom: 1px solid #d1d5db;
-    padding: 4px 8px;
-    font-weight: 700;
-}
-.status-bar {
-    background-color: #f3f4f6;
-    border-top: 1px solid #d1d5db;
-    padding: 6px 12px;
 }
 "#;

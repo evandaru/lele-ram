@@ -36,11 +36,6 @@ fn main() {
         return;
     }
 
-    if let Some(pos) = args.iter().position(|a| a == "--orm-scan") {
-        let dir = args.get(pos + 1).map(|s| s.as_str()).unwrap_or(".");
-        print!("{}", sysinfo_engine::scan_orm_project_txt(std::path::Path::new(dir)));
-        return;
-    }
     if let Some(pos) = args.iter().position(|a| a == "--containers") {
         let bin = args.get(pos + 1).map(|s| s.as_str()).unwrap_or("podman");
         print!("{}", sysinfo_engine::containers_tsv(bin));

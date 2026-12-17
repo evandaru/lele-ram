@@ -2,7 +2,6 @@ mod app_icons;
 mod cleaner;
 mod containers;
 mod cpu_monitor;
-mod db_studio;
 mod disk_doctor;
 mod graph;
 mod ipc_client;
@@ -251,7 +250,6 @@ fn build_ui(app: &Application) {
         ("disk_doctor", "Disk Doctor", "drive-harddisk-symbolic"),
         ("containers", "Containers", "applications-system-symbolic"),
         ("cleaner", "System Cleaner", "edit-clear-all-symbolic"),
-        ("db_studio", "DB Studio", "network-server-symbolic"),
         ("sys_info", "System Info", "dialog-information-symbolic"),
         ("settings", "Settings", "preferences-system-symbolic"),
     ];
@@ -533,10 +531,6 @@ fn build_ui(app: &Application) {
     // ================= SYSTEM CLEANER PAGE =================
     let cleaner_scroll = cleaner::build_cleaner_page();
     stack.add_named(&cleaner_scroll, Some("cleaner"));
-
-    // ================= DB STUDIO PAGE =================
-    let db_page = db_studio::build_db_studio_page();
-    stack.add_named(&db_page, Some("db_studio"));
 
     // ================= SYSTEM INFO PAGE =================
     stack.add_named(&sysinfo_page.root, Some("sys_info"));
